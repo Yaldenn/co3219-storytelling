@@ -1,0 +1,8 @@
+fastapi
+uvicorn[standard]
+redis
+aio-pika
+asyncpg
+langgraph
+httpx
+prometheus-client

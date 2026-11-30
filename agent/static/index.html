@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A story written by agents</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --text: #1d232b; --muted: #5d6875;
+    --line: #d9dee5; --accent: #1f5f8b; --accent-text: #ffffff; --danger: #a33a3a;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #14181d; --panel: #1b2128; --text: #e6eaef; --muted: #98a3b0;
+            --line: #2c353f; --accent: #6fb0dc; --accent-text: #10161c; --danger: #e08a8a; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 16px/1.6 Georgia, 'Times New Roman', serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 1.6rem; margin: 0 0 4px; }
+  h2 { font-size: 1.2rem; margin: 0 0 8px; }
+  .meta { color: var(--muted); font: 14px/1.4 system-ui, sans-serif; margin-bottom: 20px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 20px; }
+  .premise { font-style: italic; color: var(--muted); margin: 0 0 16px; }
+  .entry { margin: 0 0 16px; }
+  .entry small { display: block; color: var(--muted); font: 12px/1.4 system-ui, sans-serif; }
+  .controls { margin-top: 20px; display: flex; gap: 8px; flex-wrap: wrap; font-family: system-ui, sans-serif; }
+  .hidden { display: none; }
+  input, textarea { flex: 1 1 260px; width: 100%; padding: 10px; border: 1px solid var(--line); border-radius: 6px;
+          background: var(--panel); color: var(--text); font: 16px/1.4 system-ui, sans-serif; }
+  .controls input { width: auto; }
+  button { padding: 10px 14px; border: 1px solid var(--accent); border-radius: 6px; cursor: pointer;
+           background: var(--accent); color: var(--accent-text); font: 16px/1.4 system-ui, sans-serif; }
+  button.secondary { background: transparent; color: var(--accent); }
+  button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  #setup p { font-family: system-ui, sans-serif; color: var(--muted); margin: 0 0 12px; }
+  #setup .row { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+  #error { color: var(--danger); font: 14px/1.4 system-ui, sans-serif; margin-top: 8px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>A story written by agents</h1>
+  <div class="meta" id="status">Connecting…</div>
+ 
+  <section id="setup" class="card hidden">
+    <h2>What should the story be about?</h2>
+    <p>Describe the setting, characters or idea in a sentence or two. The agents will take it from there.</p>
+    <textarea id="premise-input" rows="3" maxlength="500"
+      placeholder="For example: Two rival chefs are trapped overnight in a closed Michelin-starred restaurant"
+      aria-label="Story premise"></textarea>
+    <div class="row">
+      <button id="start">Start the story</button>
+      <button id="cancel" class="secondary hidden">Cancel</button>
+    </div>
+    <div id="error" role="alert"></div>
+  </section>
+ 
+  <section id="story-area" class="hidden">
+    <section id="story" class="card" aria-live="polite"></section>
+    <div class="controls">
+      <input id="direction" placeholder="Steer the story, for example: introduce a rival" aria-label="Story direction">
+      <button id="send">Send direction</button>
+      <button id="write" class="secondary">Ask agents to write</button>
+      <button id="new" class="secondary">Start a new story</button>
+    </div>
+  </section>
+</main>
+<script>
+  let entries = [], premise = '', version = 0;
+  const $ = (id) => document.getElementById(id);
+ 
+  function showSetup(show, canCancel) {
+    $('setup').classList.toggle('hidden', !show);
+    $('story-area').classList.toggle('hidden', show && !premise);
+    $('cancel').classList.toggle('hidden', !canCancel);
+    $('error').textContent = '';
+    if (show) $('premise-input').focus();
+  }
+ 
+  function render() {
+    if (!premise) { showSetup(true, false); return; }
+    $('setup').classList.add('hidden');
+    $('story-area').classList.remove('hidden');
+    const box = $('story');
+    box.textContent = '';
+    const p = document.createElement('p');
+    p.className = 'premise';
+    p.textContent = premise;
+    box.appendChild(p);
+    for (const e of entries) {
+      const div = document.createElement('div');
+      div.className = 'entry';
+      const text = document.createElement('div');
+      text.textContent = e.text;
+      const small = document.createElement('small');
+      small.textContent = 'v' + e.v + ' from ' + e.role + ' agent ' + e.agent + ' (score ' + e.score + ')';
+      div.append(text, small);
+      box.appendChild(div);
+    }
+  }
+ 
+  async function refetch() {
+    const d = await (await fetch('/api/story')).json();
+    entries = d.entries; version = d.version; premise = d.premise;
+    render();
+  }
+ 
+  function connect() {
+    const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
+    ws.onmessage = (ev) => {
+      const m = JSON.parse(ev.data);
+      if (m.type === 'snapshot') {
+        entries = m.entries; version = m.version; premise = m.premise;
+        render();
+      } else if (m.type === 'reset') {
+        entries = []; version = 0; premise = m.premise;
+        render();
+      } else if (m.type === 'entry') {
+        if (m.entry.v === version + 1) { entries.push(m.entry); version = m.entry.v; render(); }
+        else if (m.entry.v > version) { refetch(); }   // missed an update: reload the full story
+      }
+    };
+    ws.onclose = () => setTimeout(connect, 2000);
+  }
+ 
+  async function pollStatus() {
+    try {
+      const s = await (await fetch('/api/status')).json();
+      const leader = s.agents.find(a => a.leader);
+      $('status').textContent = s.agents.length + ' agents online' +
+        (leader ? ', orchestrator: ' + leader.name : '') +
+        '. This page is served by ' + s.agent + '.' + (s.paused ? ' Autonomous writing is paused.' : '');
+    } catch (e) { $('status').textContent = 'Cannot reach the service. Retrying…'; }
+  }
+ 
+  $('start').onclick = async () => {
+    const text = $('premise-input').value.trim();
+    if (text.length < 5) { $('error').textContent = 'Please describe the story in a few words.'; return; }
+    $('start').disabled = true;
+    try {
+      const r = await fetch('/api/premise', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                              body: JSON.stringify({ text }) });
+      if (!r.ok) { $('error').textContent = 'Could not start the story. Please try again.'; }
+      else { $('premise-input').value = ''; }
+    } catch (e) { $('error').textContent = 'Cannot reach the service. Please try again.'; }
+    $('start').disabled = false;
+  };
+  $('new').onclick = () => {
+    if (confirm('Start a new story? The current story will be replaced on screen (it stays saved in the database).')) {
+      showSetup(true, true);
+    }
+  };
+  $('cancel').onclick = () => { showSetup(false, false); render(); };
+  $('send').onclick = async () => {
+    const input = $('direction');
+    if (!input.value.trim()) return;
+    await fetch('/api/direction', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({ text: input.value }) });
+    input.value = '';
+  };
+  $('write').onclick = () => fetch('/api/propose', { method: 'POST' });
+ 
+  connect();
+  pollStatus();
+  setInterval(pollStatus, 5000);
+</script>
+</body>
+</html>
+ 
