@@ -104,7 +104,7 @@ spec:
         image: postgres:16
         env:
         - name: POSTGRES_PASSWORD
-          value: CHANGE_ME
+          value: co3219
         - name: POSTGRES_DB
           value: story
         - name: PGDATA
